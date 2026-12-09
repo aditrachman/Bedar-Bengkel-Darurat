@@ -1,15 +1,32 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import {
   GEJALA,
   LOKASI,
   UNIT_TERDEKAT,
-  hitungEstimasi,
   rupiah,
   validasiFoto,
   type GejalaId,
 } from "@/lib/gejala";
+import {
+  LAYANAN_AWAL,
+  ambilIdOrderPelanggan,
+  ambilLayanan,
+  ambilMekanik,
+  ambilOrder,
+  cariOrder,
+  hapusIdOrderPelanggan,
+  hitungEstimasiDariLayanan,
+  simpanIdOrderPelanggan,
+  simpanMekanik,
+  simpanOrder,
+  type Layanan,
+  type Mekanik,
+  type Order,
+} from "@/lib/bengkel";
+import { PeranNav } from "@/components/PeranNav";
 
 type Langkah = "triage" | "estimasi" | "pesan";
 
@@ -18,10 +35,89 @@ export default function Home() {
   const [gejala, setGejala] = useState<GejalaId | null>(null);
   const [namaFoto, setNamaFoto] = useState<string | null>(null);
   const [pesanFoto, setPesanFoto] = useState<string | null>(null);
+  const [layanan, setLayanan] = useState<Layanan[]>(() => LAYANAN_AWAL.map((item) => ({ ...item })));
+  const [mekanik, setMekanik] = useState<Mekanik[]>([]);
+  const [orderAktif, setOrderAktif] = useState<Order | null>(null);
   const inputFoto = useRef<HTMLInputElement>(null);
 
-  const estimasi = useMemo(() => (gejala ? hitungEstimasi(gejala) : null), [gejala]);
+  useEffect(() => {
+    setLayanan(ambilLayanan());
+    setMekanik(ambilMekanik());
+
+    const id = ambilIdOrderPelanggan();
+    const order = cariOrder(ambilOrder(), id);
+    if (order && order.status !== "dibatalkan") {
+      setGejala(order.gejalaId);
+      setOrderAktif(order);
+      setLangkah("pesan");
+    } else if (id) {
+      hapusIdOrderPelanggan();
+    }
+  }, []);
+
+  const estimasi = useMemo(
+    () => (gejala ? hitungEstimasiDariLayanan(gejala, layanan) : null),
+    [gejala, layanan],
+  );
   const gejalaAktif = GEJALA.find((item) => item.id === gejala);
+
+  const idOrderAktif = orderAktif?.id ?? null;
+
+  // Sinkron real-time: baca ulang order & mekanik selama pelacakan berjalan.
+  useEffect(() => {
+    if (langkah !== "pesan" || !idOrderAktif) return;
+    const id = idOrderAktif;
+
+    function segarkan() {
+      const terbaru = cariOrder(ambilOrder(), id);
+      if (!terbaru) return;
+      setOrderAktif((lama) => {
+        if (
+          lama &&
+          lama.status === terbaru.status &&
+          lama.total === terbaru.total &&
+          lama.mekanikId === terbaru.mekanikId &&
+          lama.diagnosa === terbaru.diagnosa &&
+          lama.fotoBuktiUrl === terbaru.fotoBuktiUrl
+        ) {
+          return lama;
+        }
+        return terbaru;
+      });
+      setMekanik(ambilMekanik());
+    }
+
+    window.addEventListener("storage", segarkan);
+    const timer = window.setInterval(segarkan, 3000);
+    return () => {
+      window.removeEventListener("storage", segarkan);
+      window.clearInterval(timer);
+    };
+  }, [langkah, idOrderAktif]);
+
+  const mekanikAktif = orderAktif?.mekanikId
+    ? mekanik.find((item) => item.id === orderAktif.mekanikId)
+    : undefined;
+
+  const posisi: "bengkel" | "jalan" | "lokasi" =
+    orderAktif?.status === "baru"
+      ? "bengkel"
+      : orderAktif?.status === "diterima"
+        ? "jalan"
+        : orderAktif
+          ? "lokasi"
+          : "jalan";
+
+  const tahap =
+    orderAktif?.status === "baru"
+      ? 0
+      : orderAktif?.status === "diterima"
+        ? 1
+        : orderAktif?.status === "dikerjakan"
+          ? 2
+          : orderAktif?.status === "selesai"
+            ? 3
+            : 0;
 
   function pilihGejala(id: GejalaId) {
     setGejala(id);
@@ -34,11 +130,57 @@ export default function Home() {
     setNamaFoto(salah ? null : file.name);
   }
 
-  function batalkan() {
+  function resetPesanan() {
+    hapusIdOrderPelanggan();
+    setOrderAktif(null);
     setLangkah("triage");
     setGejala(null);
     setNamaFoto(null);
     setPesanFoto(null);
+  }
+
+  function batalkan() {
+    if (orderAktif) {
+      const orderBaru = ambilOrder().map((item) =>
+        item.id === orderAktif.id ? { ...item, status: "dibatalkan" as const } : item,
+      );
+      simpanOrder(orderBaru);
+
+      if (orderAktif.mekanikId) {
+        const mekanikBaru = ambilMekanik().map((item) =>
+          item.id === orderAktif.mekanikId ? { ...item, status: "siaga" as const } : item,
+        );
+        simpanMekanik(mekanikBaru);
+        setMekanik(mekanikBaru);
+      }
+    }
+
+    resetPesanan();
+  }
+
+  function pesanSekarang() {
+    if (!gejala || !estimasi) return;
+
+    const sekarang = new Date();
+    const waktu = `${String(sekarang.getHours()).padStart(2, "0")}:${String(
+      sekarang.getMinutes(),
+    ).padStart(2, "0")}`;
+    const order: Order = {
+      id: `ORD-${String(sekarang.getTime()).slice(-6)}`,
+      pelanggan: "Pelanggan Baru",
+      gejalaId: gejala,
+      lokasi: LOKASI,
+      jarakKm: UNIT_TERDEKAT.jarakKm,
+      etaMenit: UNIT_TERDEKAT.etaMenit,
+      status: "baru",
+      mekanikId: null,
+      total: estimasi.perkiraan,
+      waktu,
+    };
+    simpanOrder([order, ...ambilOrder()]);
+    simpanIdOrderPelanggan(order.id);
+    setOrderAktif(order);
+    setLangkah("pesan");
   }
 
   return (
@@ -54,16 +196,18 @@ export default function Home() {
             Berjalan
           </span>
         </div>
-        {langkah !== "triage" && (
+        {langkah === "estimasi" && (
           <button
             type="button"
-            onClick={() => setLangkah(langkah === "pesan" ? "estimasi" : "triage")}
+            onClick={() => setLangkah("triage")}
             className="rounded-full border border-navy/15 px-3 py-1.5 text-xs font-medium"
           >
             Kembali
           </button>
         )}
       </header>
+
+      <PeranNav aktif="pelanggan" />
 
       {langkah === "triage" && (
         <section className="flex flex-1 flex-col gap-4 px-5">
@@ -113,7 +257,7 @@ export default function Home() {
             onChange={(e) => ambilFoto(e.target.files?.[0])}
           />
 
-          <div className="rounded-2xl border border-dashed border-navy/25 bg-white/60 p-4">
+          <div className="rounded-2xl bg-white p-4">
             {namaFoto ? (
               <div className="flex items-center justify-between gap-3">
                 <p className="truncate text-sm font-medium">{namaFoto}</p>
@@ -188,49 +332,105 @@ export default function Home() {
         </section>
       )}
 
-      {langkah === "pesan" && (
+      {langkah === "pesan" && orderAktif && (
         <section className="flex flex-1 flex-col gap-4 px-5">
           <div className="rounded-2xl bg-navy px-4 py-3 text-sm font-semibold text-white">
-            Unit terdekat sudah ditugaskan
+            {orderAktif.status === "baru" && "Menunggu bengkel menerima order"}
+            {orderAktif.status === "diterima" && "Mekanik dalam perjalanan"}
+            {orderAktif.status === "dikerjakan" && "Mekanik sudah tiba & mengerjakan"}
+            {orderAktif.status === "selesai" && "Pekerjaan selesai · bukti terkirim"}
+            {orderAktif.status === "dibatalkan" && "Pesanan dibatalkan"}
           </div>
 
-          <Peta />
+          <Peta posisi={posisi} />
 
           <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-navy/5">
             <div className="flex items-end justify-between">
               <div>
-                <p className="text-xs text-navy/55">Mekanik tiba dalam</p>
-                <p className="text-3xl font-bold">{UNIT_TERDEKAT.etaMenit} menit</p>
+                <p className="text-xs text-navy/55">
+                  {orderAktif.status === "selesai"
+                    ? "Total dibayar"
+                    : orderAktif.status === "dikerjakan"
+                      ? "Pekerjaan"
+                      : orderAktif.status === "dibatalkan"
+                        ? "Status"
+                        : "Mekanik tiba dalam"}
+                </p>
+                <p className="text-3xl font-bold">
+                  {orderAktif.status === "selesai"
+                    ? rupiah(orderAktif.total)
+                    : orderAktif.status === "dikerjakan"
+                      ? "On-site"
+                      : orderAktif.status === "dibatalkan"
+                        ? "Dibatalkan"
+                        : `${orderAktif.etaMenit} menit`}
+                </p>
               </div>
               <p className="text-right text-xs text-navy/55">
-                {UNIT_TERDEKAT.jarakKm} km lagi
+                {orderAktif.jarakKm} km
                 <span className="mt-1 block text-sm font-semibold text-navy">
-                  Dalam perjalanan
+                  {orderAktif.status === "baru"
+                    ? "Menunggu konfirmasi"
+                    : orderAktif.status === "diterima"
+                      ? "Dalam perjalanan"
+                      : orderAktif.status === "dikerjakan"
+                        ? "Dikerjakan"
+                        : orderAktif.status === "dibatalkan"
+                          ? "Dibatalkan"
+                          : "Selesai"}
                 </span>
               </p>
             </div>
-            <ol className="mt-4 flex justify-between border-t border-navy/10 pt-3 text-[11px] text-navy/45">
-              <li>Ditugaskan</li>
-              <li className="font-semibold text-navy">Dalam perjalanan</li>
-              <li>Tiba di lokasi</li>
+            <ol className="mt-4 flex justify-between border-t border-navy/10 pt-3 text-[11px]">
+              {["Dipesan", "Dalam perjalanan", "Tiba di lokasi"].map((label, i) => (
+                <li key={label} className={i <= tahap ? "font-semibold text-navy" : "text-navy/40"}>
+                  {label}
+                </li>
+              ))}
             </ol>
           </div>
 
-          <div className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-navy/5">
-            <span className="grid size-10 place-items-center rounded-full bg-cream font-semibold">
-              {UNIT_TERDEKAT.mekanik.charAt(0)}
-            </span>
-            <div>
-              <p className="text-sm font-semibold">{UNIT_TERDEKAT.mekanik}</p>
-              <p className="text-xs text-navy/55">
-                Minibus Unit {UNIT_TERDEKAT.kode} · Plat {UNIT_TERDEKAT.plat}
-              </p>
+          {mekanikAktif ? (
+            <div className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-navy/5">
+              <span className="grid size-10 place-items-center rounded-full bg-cream font-semibold">
+                {mekanikAktif.nama.charAt(0)}
+              </span>
+              <div>
+                <p className="text-sm font-semibold">{mekanikAktif.nama}</p>
+                <p className="text-xs text-navy/55">
+                  Unit {mekanikAktif.unitKode} · Plat {mekanikAktif.plat}
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-2xl bg-white p-4 text-sm text-navy/55 shadow-sm ring-1 ring-navy/5">
+              Mencari mekanik terdekat…
+            </div>
+          )}
+
+          {orderAktif.status === "selesai" && orderAktif.fotoBuktiUrl && (
+            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-navy/5">
+              <p className="text-xs text-navy/55">Bukti dari mekanik</p>
+              <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-xl ring-1 ring-navy/10">
+                <Image
+                  src={orderAktif.fotoBuktiUrl}
+                  alt="Bukti hasil perbaikan"
+                  fill
+                  unoptimized
+                  className="object-cover"
+                  sizes="100vw"
+                />
+              </div>
+              {orderAktif.diagnosa && (
+                <p className="mt-3 text-xs text-navy/65">Diagnosa: {orderAktif.diagnosa}</p>
+              )}
+            </div>
+          )}
 
           <p className="text-xs text-navy/55">
-            Rincian biaya final dan persetujuan dikerjakan di kartu lain. Tidak ada komponen
-            dibongkar sebelum kamu setuju.
+            {orderAktif.status === "selesai"
+              ? "Terima kasih. Pesanan ini tetap tersimpan di riwayat bengkel."
+              : "Rincian biaya final dan persetujuan dikerjakan di kartu lain. Tidak ada komponen dibongkar sebelum kamu setuju."}
           </p>
         </section>
       )}
@@ -259,7 +459,7 @@ export default function Home() {
             </p>
             <button
               type="button"
-              onClick={() => setLangkah("pesan")}
+              onClick={pesanSekarang}
               className="w-full rounded-2xl bg-orange py-3.5 text-sm font-semibold text-navy"
             >
               Pesan Sekarang
@@ -267,14 +467,26 @@ export default function Home() {
           </>
         )}
 
-        {langkah === "pesan" && (
-          <button
-            type="button"
-            onClick={batalkan}
-            className="w-full rounded-2xl border border-navy/15 py-3.5 text-sm font-semibold"
-          >
-            Batalkan pesanan
-          </button>
+        {langkah === "pesan" && orderAktif && (
+          <>
+            {orderAktif.status === "selesai" || orderAktif.status === "dibatalkan" ? (
+              <button
+                type="button"
+                onClick={resetPesanan}
+                className="w-full rounded-2xl bg-orange py-3.5 text-sm font-semibold text-navy"
+              >
+                Pesan lagi
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={batalkan}
+                className="w-full rounded-2xl border border-navy/15 py-3.5 text-sm font-semibold"
+              >
+                Batalkan pesanan
+              </button>
+            )}
+          </>
         )}
       </footer>
     </main>
@@ -290,7 +502,7 @@ function Baris({ label, nilai }: { label: string; nilai: string }) {
   );
 }
 
-function Peta() {
+function Peta({ posisi = "jalan" }: { posisi?: "bengkel" | "jalan" | "lokasi" }) {
   return (
     <div className="relative h-36 overflow-hidden rounded-2xl bg-[#EDE7DC] ring-1 ring-navy/5">
       <svg viewBox="0 0 360 144" className="absolute inset-0 h-full w-full" aria-hidden="true">
@@ -308,8 +520,28 @@ function Peta() {
           strokeWidth="3"
           strokeDasharray="7 5"
         />
-        <circle cx="310" cy="48" r="7" fill="#F97316" />
+
+        {/* Titik lokasi pelanggan */}
         <circle cx="60" cy="118" r="5" fill="#10203C" />
+
+        {posisi === "bengkel" && <circle cx="310" cy="48" r="7" fill="#F97316" />}
+
+        {posisi === "lokasi" && (
+          <>
+            <circle cx="60" cy="118" r="11" fill="#F97316" opacity="0.22" />
+            <circle cx="60" cy="118" r="6" fill="#F97316" />
+          </>
+        )}
+
+        {posisi === "jalan" && (
+          <circle r="7" fill="#F97316">
+            <animateMotion
+              dur="11s"
+              repeatCount="indefinite"
+              path="M310 48 C 280 44, 260 36, 215 66 C 170 96, 110 92, 60 118"
+            />
+          </circle>
+        )}
       </svg>
     </div>
   );
