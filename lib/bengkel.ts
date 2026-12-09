@@ -1,0 +1,309 @@
+import type { GejalaId } from "./gejala";
+
+export type StatusOrder = "baru" | "diterima" | "dikerjakan" | "selesai" | "dibatalkan";
+
+export type StatusMekanik = "siaga" | "sibuk" | "off";
+
+export type Order = {
+  id: string;
+  pelanggan: string;
+  gejalaId: GejalaId;
+  lokasi: string;
+  jarakKm: number;
+  etaMenit: number;
+  status: StatusOrder;
+  mekanikId: string | null;
+  total: number;
+  waktu: string;
+  fotoUrl?: string;
+  diagnosa?: string;
+  fotoBuktiUrl?: string;
+};
+
+export type Mekanik = {
+  id: string;
+  nama: string;
+  unitKode: string;
+  plat: string;
+  status: StatusMekanik;
+};
+
+export type Layanan = {
+  id: GejalaId;
+  label: string;
+  detail: string;
+  tarifDasar: number;
+  jasa: string;
+  jasaBiaya: number;
+  skenarioTerburuk: number;
+};
+
+export type Ringkasan = {
+  masuk: number;
+  dikerjakan: number;
+  selesai: number;
+  pendapatan: number;
+};
+
+export const KUNCI_BENGKEL = {
+  order: "bengkel_orders",
+  mekanik: "bengkel_mekanik",
+  layanan: "bengkel_layanan",
+  orderPelanggan: "bengkel_order_pelanggan",
+} as const;
+
+// Data contoh MVP. Nilai layanan disamakan dengan lib/gejala.ts supaya
+// estimasi sisi pelanggan tetap konsisten saat pertama kali dibuka.
+export const LAYANAN_AWAL: Layanan[] = [
+  {
+    id: "ban-bocor",
+    label: "Ban Bocor",
+    detail: "Kempes atau tertusuk",
+    tarifDasar: 50_000,
+    jasa: "Jasa tambal ban",
+    jasaBiaya: 35_000,
+    skenarioTerburuk: 450_000,
+  },
+  {
+    id: "aki-soak",
+    label: "Aki Soak",
+    detail: "Mesin tidak mau hidup",
+    tarifDasar: 50_000,
+    jasa: "Jasa setrum dan cek aki",
+    jasaBiaya: 40_000,
+    skenarioTerburuk: 650_000,
+  },
+  {
+    id: "overheat",
+    label: "Overheat",
+    detail: "Mesin panas, uap keluar",
+    tarifDasar: 50_000,
+    jasa: "Jasa cek sistem pendingin",
+    jasaBiaya: 60_000,
+    skenarioTerburuk: 800_000,
+  },
+  {
+    id: "kelistrikan",
+    label: "Kelistrikan",
+    detail: "Lampu, klakson, sekring",
+    tarifDasar: 50_000,
+    jasa: "Jasa cek kelistrikan",
+    jasaBiaya: 45_000,
+    skenarioTerburuk: 500_000,
+  },
+];
+
+export const MEKANIK_AWAL: Mekanik[] = [
+  { id: "M-01", nama: "Budi", unitKode: "B-03", plat: "AA 1234 XX", status: "siaga" },
+  { id: "M-02", nama: "Sari", unitKode: "B-01", plat: "AA 5678 YY", status: "sibuk" },
+  { id: "M-03", nama: "Joko", unitKode: "B-02", plat: "AA 9012 ZZ", status: "off" },
+];
+
+export const ORDER_AWAL: Order[] = [
+  {
+    id: "ORD-001",
+    pelanggan: "Rina",
+    gejalaId: "ban-bocor",
+    lokasi: "Jl. Mayjen Bambang Soegeng, Magelang",
+    jarakKm: 2.4,
+    etaMenit: 12,
+    status: "baru",
+    mekanikId: null,
+    total: 85_000,
+    waktu: "08:42",
+  },
+  {
+    id: "ORD-002",
+    pelanggan: "Dimas",
+    gejalaId: "aki-soak",
+    lokasi: "Jl. Sudirman No. 45, Magelang",
+    jarakKm: 5.1,
+    etaMenit: 18,
+    status: "baru",
+    mekanikId: null,
+    total: 90_000,
+    waktu: "08:45",
+  },
+  {
+    id: "ORD-003",
+    pelanggan: "Sari",
+    gejalaId: "overheat",
+    lokasi: "Jl. Tidar No. 12, Magelang",
+    jarakKm: 3.2,
+    etaMenit: 15,
+    status: "dikerjakan",
+    mekanikId: "M-02",
+    total: 110_000,
+    waktu: "08:10",
+    diagnosa: "Selang radiator bocor, perlu diganti.",
+  },
+  {
+    id: "ORD-004",
+    pelanggan: "Bayu",
+    gejalaId: "kelistrikan",
+    lokasi: "Jl. A. Yani No. 8, Magelang",
+    jarakKm: 1.8,
+    etaMenit: 9,
+    status: "selesai",
+    mekanikId: "M-01",
+    total: 95_000,
+    waktu: "07:25",
+    diagnosa: "Sekring putus, sudah diganti.",
+  },
+];
+
+function bacaJSON<T>(kunci: string, cadangan: T): T {
+  if (typeof window === "undefined") return cadangan;
+  try {
+    const mentah = window.localStorage.getItem(kunci);
+    if (!mentah) return cadangan;
+    return JSON.parse(mentah) as T;
+  } catch {
+    return cadangan;
+  }
+}
+
+function tulisJSON<T>(kunci: string, nilai: T) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(kunci, JSON.stringify(nilai));
+  } catch {
+    // Penyimpanan penuh atau mode privat: abaikan, data tetap jalan di memori.
+  }
+}
+
+function salinOrder(daftar: Order[]): Order[] {
+  return daftar.map((item) => ({ ...item }));
+}
+
+function salinMekanik(daftar: Mekanik[]): Mekanik[] {
+  return daftar.map((item) => ({ ...item }));
+}
+
+function salinLayanan(daftar: Layanan[]): Layanan[] {
+  return daftar.map((item) => ({ ...item }));
+}
+
+export function ambilOrder(): Order[] {
+  return bacaJSON(KUNCI_BENGKEL.order, salinOrder(ORDER_AWAL));
+}
+
+export function simpanOrder(daftar: Order[]) {
+  tulisJSON(KUNCI_BENGKEL.order, daftar);
+}
+
+export function ambilMekanik(): Mekanik[] {
+  return bacaJSON(KUNCI_BENGKEL.mekanik, salinMekanik(MEKANIK_AWAL));
+}
+
+export function simpanMekanik(daftar: Mekanik[]) {
+  tulisJSON(KUNCI_BENGKEL.mekanik, daftar);
+}
+
+export function ambilLayanan(): Layanan[] {
+  return bacaJSON(KUNCI_BENGKEL.layanan, salinLayanan(LAYANAN_AWAL));
+}
+
+export function simpanLayanan(daftar: Layanan[]) {
+  tulisJSON(KUNCI_BENGKEL.layanan, daftar);
+}
+
+export function ambilIdOrderPelanggan(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(KUNCI_BENGKEL.orderPelanggan);
+  } catch {
+    return null;
+  }
+}
+
+export function simpanIdOrderPelanggan(id: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(KUNCI_BENGKEL.orderPelanggan, id);
+  } catch {
+    // abaikan bila penyimpanan tidak tersedia
+  }
+}
+
+export function hapusIdOrderPelanggan() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(KUNCI_BENGKEL.orderPelanggan);
+  } catch {
+    // abaikan
+  }
+}
+
+export function cariOrder(daftar: Order[], id: string | null): Order | null {
+  if (!id) return null;
+  return daftar.find((item) => item.id === id) ?? null;
+}
+
+export function layananUntuk(id: GejalaId, daftar: Layanan[] = LAYANAN_AWAL): Layanan | undefined {
+  return daftar.find((item) => item.id === id);
+}
+
+export function hitungEstimasiDariLayanan(id: GejalaId, daftar: Layanan[] = LAYANAN_AWAL) {
+  const layanan = layananUntuk(id, daftar);
+  if (!layanan) throw new Error(`gejala tidak dikenal: ${id}`);
+  return {
+    tarifDasar: layanan.tarifDasar,
+    jasa: layanan.jasa,
+    jasaBiaya: layanan.jasaBiaya,
+    perkiraan: layanan.tarifDasar + layanan.jasaBiaya,
+    skenarioTerburuk: layanan.skenarioTerburuk,
+  };
+}
+
+export function filterOrder(daftar: Order[], status: StatusOrder | "semua"): Order[] {
+  return status === "semua" ? daftar : daftar.filter((item) => item.status === status);
+}
+
+export function totalPendapatan(daftar: Order[]): number {
+  return daftar
+    .filter((item) => item.status === "selesai")
+    .reduce((jumlah, item) => jumlah + item.total, 0);
+}
+
+export function ringkasanOrder(daftar: Order[]): Ringkasan {
+  let masuk = 0;
+  let dikerjakan = 0;
+  let selesai = 0;
+
+  for (const item of daftar) {
+    if (item.status === "baru") masuk += 1;
+    else if (item.status === "diterima" || item.status === "dikerjakan") dikerjakan += 1;
+    else if (item.status === "selesai") selesai += 1;
+  }
+
+  return { masuk, dikerjakan, selesai, pendapatan: totalPendapatan(daftar) };
+}
+
+export function rekapPerGejala(daftar: Order[], layanan: Layanan[] = LAYANAN_AWAL) {
+  return layanan.map((item) => ({
+    id: item.id,
+    label: item.label,
+    jumlah: daftar.filter((order) => order.gejalaId === item.id).length,
+  }));
+}
+
+export const LABEL_STATUS_ORDER: Record<StatusOrder, string> = {
+  baru: "Order Baru",
+  diterima: "Diterima",
+  dikerjakan: "Dikerjakan",
+  selesai: "Selesai",
+  dibatalkan: "Dibatalkan",
+};
+
+export const LABEL_STATUS_MEKANIK: Record<StatusMekanik, string> = {
+  siaga: "Siaga",
+  sibuk: "Sibuk",
+  off: "Off",
+};
+
+export function rupiahSingkat(nilai: number) {
+  if (nilai >= 1_000_000) return `Rp ${(nilai / 1_000_000).toFixed(1).replace(".0", "")} jt`;
+  if (nilai >= 1_000) return `Rp ${(nilai / 1_000).toFixed(0)} rb`;
+  return `Rp ${nilai}`;
+}

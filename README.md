@@ -48,6 +48,12 @@ npm run dev
 
 Buka http://localhost:3000. Tampilan dibuat untuk layar ponsel, jadi gunakan mode perangkat di browser.
 
+Halaman yang tersedia:
+
+- `/` — sisi pelanggan (triage, estimasi, pesan).
+- `/mekanik` — aplikasi mekanik (status siaga, order masuk, diagnosa, bukti selesai).
+- `/bengkel` — dashboard pemilik bengkel (ringkasan, order, tim, tarif, laporan).
+
 Perintah lain:
 
 ```bash
@@ -61,6 +67,20 @@ npm run build   # build produksi
 1. Layar awal: lokasi contoh, pilih satu dari empat gejala (ban bocor, aki soak, overheat, kelistrikan), tambah satu foto bila ada. Tombol `Lihat Estimasi` baru aktif setelah gejala dipilih.
 2. Estimasi: perkiraan waktu tiba, jarak unit terdekat, rincian tarif dasar dan jasa, serta peringatan skenario terburuk.
 3. Pesan: unit dan mekanik yang ditugaskan, tahapan perjalanan, tombol batalkan pesanan.
+
+## Sisi Bengkel
+
+Dashboard `/bengkel` berperan sebagai sisi pemilik/admin bengkel dan memakai data bersama di `lib/bengkel.ts`:
+
+1. **Beranda** — ringkasan order baru, sedang dikerjakan, selesai, pendapatan, status armada, dan order terbaru.
+2. **Order** — filter status, detail order, penugasan mekanik, ubah status, dan pembatalan.
+3. **Tim** — daftar mekanik/unit dengan status siaga, sibuk, atau off.
+4. **Tarif** — ubah tarif dasar, biaya jasa, dan skenario terburuk tiap layanan.
+5. **Laporan** — pendapatan dari order selesai, rekap order per gejala, dan ringkasan status.
+
+Data disimpan di `localStorage` (tanpa backend), sehingga perubahan dari sisi bengkel, mekanik, dan pelanggan saling terhubung di browser yang sama. Ubah tarif di `/bengkel` lalu buka `/` untuk melihat estimasi menyesuaikan.
+
+Sesi pesanan pelanggan ikut tersimpan, jadi berpindah ke `/mekanik` lalu kembali ke `/` tidak mengulang alur dari awal. Status order dan bukti foto dari mekanik tersinkron otomatis (polling singkat + event `storage`), dan peta menampilkan unit yang bergerak saat mekanik dalam perjalanan.
 
 ## Definition of Done
 
@@ -106,10 +126,15 @@ Ketiga pengguna di luar tim menyelesaikan tugasnya. Kolom hambatan dibiarkan kos
 
 ```
 app/page.tsx          alur tiga langkah (triage, estimasi, pesan)
+app/mekanik/page.tsx  aplikasi mekanik (siaga, order, diagnosa, bukti)
+app/bengkel/page.tsx  dashboard bengkel (beranda, order, tim, tarif, laporan)
 app/layout.tsx        metadata dan font
 app/globals.css       warna dan dasar tampilan
+components/PeranNav.tsx  navigasi antar-peran Pelanggan/Mekanik/Bengkel
 lib/gejala.ts         data gejala, hitung estimasi, validasi foto
-lib/gejala.test.mts   uji unit logika di atas
+lib/mekanik.ts        data jasa dasar dan diagnosa contoh
+lib/bengkel.ts        data bersama order, mekanik, layanan + localStorage
+lib/*.test.mts        uji unit logika di atas
 ```
 
 ## Pemeriksaan yang Sudah Dijalankan
