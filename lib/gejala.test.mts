@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GEJALA, TARIF_DASAR, hitungEstimasi, rupiah, validasiFoto } from "./gejala.ts";
+import {
+  GEJALA,
+  TARIF_DASAR,
+  TARIF_DASAR_MOTOR,
+  hitungEstimasi,
+  normalisasiKendaraan,
+  rupiah,
+  validasiFoto,
+} from "./gejala.ts";
 
 test("perkiraan = tarif dasar + jasa gejala", () => {
   const hasil = hitungEstimasi("ban-bocor");
@@ -23,6 +31,21 @@ test("foto harus gambar maksimal 5 MB", () => {
   assert.equal(validasiFoto({ type: "image/jpeg", size: 1024 }), null);
   assert.match(validasiFoto({ type: "application/pdf", size: 1024 }) ?? "", /gambar/);
   assert.match(validasiFoto({ type: "image/png", size: 6 * 1024 * 1024 }) ?? "", /5 MB/);
+});
+
+test("estimasi motor lebih rendah dari mobil dan valid", () => {
+  const mobil = hitungEstimasi("ban-bocor", "mobil");
+  const motor = hitungEstimasi("ban-bocor", "motor");
+  assert.equal(motor.tarifDasar, TARIF_DASAR_MOTOR);
+  assert.equal(motor.perkiraan, 45_000);
+  assert.ok(motor.perkiraan < mobil.perkiraan);
+  assert.ok(motor.skenarioTerburuk > motor.perkiraan);
+});
+
+test("normalisasi kendaraan jatuh ke mobil untuk nilai lama", () => {
+  assert.equal(normalisasiKendaraan("motor"), "motor");
+  assert.equal(normalisasiKendaraan("mobil"), "mobil");
+  assert.equal(normalisasiKendaraan(undefined), "mobil");
 });
 
 test("format rupiah", () => {

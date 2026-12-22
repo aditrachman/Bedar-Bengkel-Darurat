@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   LAYANAN_AWAL,
+  MEKANIK_AWAL,
   ORDER_AWAL,
+  bisaTanganiKendaraan,
   cariOrder,
+  filterMekanikByKendaraan,
   filterOrder,
+  filterOrderByKendaraan,
   hitungEstimasiDariLayanan,
   rekapPerGejala,
+  rekapPerKendaraan,
   ringkasanOrder,
   totalPendapatan,
 } from "./bengkel.ts";
@@ -48,6 +53,37 @@ test("rekap per gejala menghitung seluruh order", () => {
   assert.equal(rekap.find((item) => item.id === "ban-bocor")?.jumlah, 1);
   assert.equal(rekap.find((item) => item.id === "overheat")?.jumlah, 1);
   assert.equal(rekap.reduce((total, item) => total + item.jumlah, 0), ORDER_AWAL.length);
+});
+
+test("estimasi layanan bengkel mendukung motor dan mobil", () => {
+  const mobil = hitungEstimasiDariLayanan("aki-soak", LAYANAN_AWAL, "mobil");
+  const motor = hitungEstimasiDariLayanan("aki-soak", LAYANAN_AWAL, "motor");
+  assert.equal(mobil.perkiraan, 90_000);
+  assert.equal(motor.perkiraan, 50_000);
+  assert.equal(motor.skenarioTerburuk, 300_000);
+});
+
+test("filter order dan mekanik berdasarkan kategori kendaraan", () => {
+  assert.equal(filterOrderByKendaraan(ORDER_AWAL, "motor").length, 1);
+  assert.equal(filterOrderByKendaraan(ORDER_AWAL, "mobil").length, 3);
+  assert.equal(filterOrderByKendaraan(ORDER_AWAL, "semua").length, ORDER_AWAL.length);
+
+  assert.equal(filterMekanikByKendaraan(MEKANIK_AWAL, "mobil").length, 2);
+  assert.equal(filterMekanikByKendaraan(MEKANIK_AWAL, "motor").length, 2);
+  assert.equal(bisaTanganiKendaraan(MEKANIK_AWAL[0], "mobil"), true);
+  assert.equal(bisaTanganiKendaraan(MEKANIK_AWAL[0], "motor"), true);
+  assert.equal(bisaTanganiKendaraan(MEKANIK_AWAL[1], "motor"), false);
+  assert.equal(bisaTanganiKendaraan(MEKANIK_AWAL[2], "mobil"), false);
+});
+
+test("rekap per kendaraan menghitung order dan pendapatan", () => {
+  const rekap = rekapPerKendaraan(ORDER_AWAL);
+  const mobil = rekap.find((item) => item.id === "mobil");
+  const motor = rekap.find((item) => item.id === "motor");
+  assert.equal(mobil?.jumlah, 3);
+  assert.equal(mobil?.pendapatan, 95_000);
+  assert.equal(motor?.jumlah, 1);
+  assert.equal(motor?.pendapatan, 0);
 });
 
 test("cari order berdasarkan id pelanggan", () => {

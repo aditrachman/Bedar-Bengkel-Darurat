@@ -43,16 +43,25 @@ Data armada, mekanik, dan tarif masih data contoh di `lib/gejala.ts`. Belum ada 
 
 ```bash
 npm install
-npm run dev
+npm run dev:all
 ```
 
-Buka http://localhost:3000. Tampilan dibuat untuk layar ponsel, jadi gunakan mode perangkat di browser.
+Perintah `npm run dev:all` menjalankan ketiga aplikasi partnership secara terpisah dengan database lokal bersama (`data/bengkel-db.json`):
 
-Halaman yang tersedia:
+- **Pelanggan**: http://localhost:3000 (`npm run dev:pelanggan`)
+- **Mekanik**: http://localhost:3001 (`npm run dev:mekanik`)
+- **Bengkel**: http://localhost:3002 (`npm run dev:bengkel`)
 
-- `/` — sisi pelanggan (triage, estimasi, pesan).
-- `/mekanik` — aplikasi mekanik (status siaga, order masuk, diagnosa, bukti selesai).
-- `/bengkel` — dashboard pemilik bengkel (ringkasan, order, tim, tarif, laporan).
+Tampilan dibuat untuk layar ponsel, jadi gunakan mode perangkat di browser. Perubahan order, penugasan mekanik, kategori layanan, dan tarif disinkronkan otomatis antar ketiganya melalui API lokal (`/api/db`, `/api/orders`, `/api/mekanik`, `/api/layanan`).
+
+Untuk mode produksi terpisah:
+
+```bash
+npm run build:all
+npm run start:all
+```
+
+Mode gabungan (satu server dengan tab navigasi peran di `/`, `/mekanik`, `/bengkel`) tetap tersedia lewat `npm run dev`.
 
 Perintah lain:
 

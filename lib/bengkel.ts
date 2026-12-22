@@ -1,4 +1,15 @@
-import type { GejalaId } from "./gejala";
+import type { GejalaId, KendaraanId, TarifKendaraan } from "./gejala";
+
+const KENDARAAN_LIST: KendaraanId[] = ["mobil", "motor"];
+
+const LABEL_KENDARAAN_LOKAL: Record<KendaraanId, string> = {
+  mobil: "Mobil",
+  motor: "Motor",
+};
+
+function normalisasiKendaraanLokal(nilai: unknown): KendaraanId {
+  return nilai === "motor" ? "motor" : "mobil";
+}
 
 export type StatusOrder = "baru" | "diterima" | "dikerjakan" | "selesai" | "dibatalkan";
 
@@ -7,6 +18,7 @@ export type StatusMekanik = "siaga" | "sibuk" | "off";
 export type Order = {
   id: string;
   pelanggan: string;
+  kendaraan: KendaraanId;
   gejalaId: GejalaId;
   lokasi: string;
   jarakKm: number;
@@ -26,6 +38,7 @@ export type Mekanik = {
   unitKode: string;
   plat: string;
   status: StatusMekanik;
+  layananKendaraan: KendaraanId[];
 };
 
 export type Layanan = {
@@ -36,6 +49,7 @@ export type Layanan = {
   jasa: string;
   jasaBiaya: number;
   skenarioTerburuk: number;
+  motor: TarifKendaraan;
 };
 
 export type Ringkasan = {
@@ -63,6 +77,11 @@ export const LAYANAN_AWAL: Layanan[] = [
     jasa: "Jasa tambal ban",
     jasaBiaya: 35_000,
     skenarioTerburuk: 450_000,
+    motor: {
+      tarifDasar: 25_000,
+      jasaBiaya: 20_000,
+      skenarioTerburuk: 150_000,
+    },
   },
   {
     id: "aki-soak",
@@ -72,6 +91,11 @@ export const LAYANAN_AWAL: Layanan[] = [
     jasa: "Jasa setrum dan cek aki",
     jasaBiaya: 40_000,
     skenarioTerburuk: 650_000,
+    motor: {
+      tarifDasar: 25_000,
+      jasaBiaya: 25_000,
+      skenarioTerburuk: 300_000,
+    },
   },
   {
     id: "overheat",
@@ -81,6 +105,11 @@ export const LAYANAN_AWAL: Layanan[] = [
     jasa: "Jasa cek sistem pendingin",
     jasaBiaya: 60_000,
     skenarioTerburuk: 800_000,
+    motor: {
+      tarifDasar: 25_000,
+      jasaBiaya: 35_000,
+      skenarioTerburuk: 350_000,
+    },
   },
   {
     id: "kelistrikan",
@@ -90,19 +119,46 @@ export const LAYANAN_AWAL: Layanan[] = [
     jasa: "Jasa cek kelistrikan",
     jasaBiaya: 45_000,
     skenarioTerburuk: 500_000,
+    motor: {
+      tarifDasar: 25_000,
+      jasaBiaya: 25_000,
+      skenarioTerburuk: 250_000,
+    },
   },
 ];
 
 export const MEKANIK_AWAL: Mekanik[] = [
-  { id: "M-01", nama: "Budi", unitKode: "B-03", plat: "AA 1234 XX", status: "siaga" },
-  { id: "M-02", nama: "Sari", unitKode: "B-01", plat: "AA 5678 YY", status: "sibuk" },
-  { id: "M-03", nama: "Joko", unitKode: "B-02", plat: "AA 9012 ZZ", status: "off" },
+  {
+    id: "M-01",
+    nama: "Budi",
+    unitKode: "B-03",
+    plat: "AA 1234 XX",
+    status: "siaga",
+    layananKendaraan: ["mobil", "motor"],
+  },
+  {
+    id: "M-02",
+    nama: "Sari",
+    unitKode: "B-01",
+    plat: "AA 5678 YY",
+    status: "sibuk",
+    layananKendaraan: ["mobil"],
+  },
+  {
+    id: "M-03",
+    nama: "Joko",
+    unitKode: "B-02",
+    plat: "AA 9012 ZZ",
+    status: "off",
+    layananKendaraan: ["motor"],
+  },
 ];
 
 export const ORDER_AWAL: Order[] = [
   {
     id: "ORD-001",
     pelanggan: "Rina",
+    kendaraan: "mobil",
     gejalaId: "ban-bocor",
     lokasi: "Jl. Mayjen Bambang Soegeng, Magelang",
     jarakKm: 2.4,
@@ -115,18 +171,20 @@ export const ORDER_AWAL: Order[] = [
   {
     id: "ORD-002",
     pelanggan: "Dimas",
+    kendaraan: "motor",
     gejalaId: "aki-soak",
     lokasi: "Jl. Sudirman No. 45, Magelang",
     jarakKm: 5.1,
     etaMenit: 18,
     status: "baru",
     mekanikId: null,
-    total: 90_000,
+    total: 50_000,
     waktu: "08:45",
   },
   {
     id: "ORD-003",
     pelanggan: "Sari",
+    kendaraan: "mobil",
     gejalaId: "overheat",
     lokasi: "Jl. Tidar No. 12, Magelang",
     jarakKm: 3.2,
@@ -140,6 +198,7 @@ export const ORDER_AWAL: Order[] = [
   {
     id: "ORD-004",
     pelanggan: "Bayu",
+    kendaraan: "mobil",
     gejalaId: "kelistrikan",
     lokasi: "Jl. A. Yani No. 8, Magelang",
     jarakKm: 1.8,
@@ -173,19 +232,51 @@ function tulisJSON<T>(kunci: string, nilai: T) {
 }
 
 function salinOrder(daftar: Order[]): Order[] {
-  return daftar.map((item) => ({ ...item }));
+  return daftar.map((item) => ({
+    ...item,
+    kendaraan: normalisasiKendaraanLokal(item.kendaraan),
+  }));
+}
+
+function normalisasiLayananKendaraan(nilai: unknown): KendaraanId[] {
+  if (!Array.isArray(nilai)) return ["mobil", "motor"];
+  const sah = nilai.filter((item): item is KendaraanId => item === "mobil" || item === "motor");
+  const unik = Array.from(new Set(sah));
+  return unik.length > 0 ? unik : ["mobil", "motor"];
 }
 
 function salinMekanik(daftar: Mekanik[]): Mekanik[] {
-  return daftar.map((item) => ({ ...item }));
+  return daftar.map((item) => ({
+    ...item,
+    layananKendaraan: normalisasiLayananKendaraan(item.layananKendaraan),
+  }));
 }
 
-function salinLayanan(daftar: Layanan[]): Layanan[] {
-  return daftar.map((item) => ({ ...item }));
+export function salinLayanan(daftar: Layanan[]): Layanan[] {
+  return daftar.map((item) => {
+    const bawaan = LAYANAN_AWAL.find((awal) => awal.id === item.id);
+    return {
+      ...item,
+      motor: item.motor
+        ? {
+            tarifDasar: Number(item.motor.tarifDasar) || 0,
+            jasaBiaya: Number(item.motor.jasaBiaya) || 0,
+            skenarioTerburuk: Number(item.motor.skenarioTerburuk) || 0,
+          }
+        : bawaan
+          ? { ...bawaan.motor }
+          : {
+              tarifDasar: 25_000,
+              jasaBiaya: item.jasaBiaya,
+              skenarioTerburuk: item.skenarioTerburuk,
+            },
+    };
+  });
 }
 
 export function ambilOrder(): Order[] {
-  return bacaJSON(KUNCI_BENGKEL.order, salinOrder(ORDER_AWAL));
+  const daftar = bacaJSON(KUNCI_BENGKEL.order, salinOrder(ORDER_AWAL));
+  return salinOrder(daftar);
 }
 
 export function simpanOrder(daftar: Order[]) {
@@ -193,7 +284,8 @@ export function simpanOrder(daftar: Order[]) {
 }
 
 export function ambilMekanik(): Mekanik[] {
-  return bacaJSON(KUNCI_BENGKEL.mekanik, salinMekanik(MEKANIK_AWAL));
+  const daftar = bacaJSON(KUNCI_BENGKEL.mekanik, salinMekanik(MEKANIK_AWAL));
+  return salinMekanik(daftar);
 }
 
 export function simpanMekanik(daftar: Mekanik[]) {
@@ -201,7 +293,8 @@ export function simpanMekanik(daftar: Mekanik[]) {
 }
 
 export function ambilLayanan(): Layanan[] {
-  return bacaJSON(KUNCI_BENGKEL.layanan, salinLayanan(LAYANAN_AWAL));
+  const daftar = bacaJSON(KUNCI_BENGKEL.layanan, salinLayanan(LAYANAN_AWAL));
+  return salinLayanan(daftar);
 }
 
 export function simpanLayanan(daftar: Layanan[]) {
@@ -244,20 +337,61 @@ export function layananUntuk(id: GejalaId, daftar: Layanan[] = LAYANAN_AWAL): La
   return daftar.find((item) => item.id === id);
 }
 
-export function hitungEstimasiDariLayanan(id: GejalaId, daftar: Layanan[] = LAYANAN_AWAL) {
+export function hitungEstimasiDariLayanan(
+  id: GejalaId,
+  daftar: Layanan[] = LAYANAN_AWAL,
+  kendaraan: KendaraanId = "mobil",
+) {
   const layanan = layananUntuk(id, daftar);
   if (!layanan) throw new Error(`gejala tidak dikenal: ${id}`);
+  const tarif =
+    kendaraan === "motor"
+      ? layanan.motor
+      : {
+          tarifDasar: layanan.tarifDasar,
+          jasaBiaya: layanan.jasaBiaya,
+          skenarioTerburuk: layanan.skenarioTerburuk,
+        };
   return {
-    tarifDasar: layanan.tarifDasar,
+    kendaraan,
+    tarifDasar: tarif.tarifDasar,
     jasa: layanan.jasa,
-    jasaBiaya: layanan.jasaBiaya,
-    perkiraan: layanan.tarifDasar + layanan.jasaBiaya,
-    skenarioTerburuk: layanan.skenarioTerburuk,
+    jasaBiaya: tarif.jasaBiaya,
+    perkiraan: tarif.tarifDasar + tarif.jasaBiaya,
+    skenarioTerburuk: tarif.skenarioTerburuk,
   };
+}
+
+export function bisaTanganiKendaraan(mekanik: Mekanik, kendaraan: KendaraanId): boolean {
+  return mekanik.layananKendaraan.includes(kendaraan);
+}
+
+export function labelLayananKendaraan(layanan: KendaraanId[]): string {
+  const adaMobil = layanan.includes("mobil");
+  const adaMotor = layanan.includes("motor");
+  if (adaMobil && adaMotor) return "Mobil & Motor";
+  if (adaMotor) return "Motor";
+  return "Mobil";
 }
 
 export function filterOrder(daftar: Order[], status: StatusOrder | "semua"): Order[] {
   return status === "semua" ? daftar : daftar.filter((item) => item.status === status);
+}
+
+export function filterOrderByKendaraan(
+  daftar: Order[],
+  kendaraan: KendaraanId | "semua",
+): Order[] {
+  return kendaraan === "semua" ? daftar : daftar.filter((item) => item.kendaraan === kendaraan);
+}
+
+export function filterMekanikByKendaraan(
+  daftar: Mekanik[],
+  kendaraan: KendaraanId | "semua",
+): Mekanik[] {
+  return kendaraan === "semua"
+    ? daftar
+    : daftar.filter((item) => bisaTanganiKendaraan(item, kendaraan));
 }
 
 export function totalPendapatan(daftar: Order[]): number {
@@ -286,6 +420,18 @@ export function rekapPerGejala(daftar: Order[], layanan: Layanan[] = LAYANAN_AWA
     label: item.label,
     jumlah: daftar.filter((order) => order.gejalaId === item.id).length,
   }));
+}
+
+export function rekapPerKendaraan(daftar: Order[]) {
+  return KENDARAAN_LIST.map((id) => {
+    const orders = daftar.filter((order) => order.kendaraan === id);
+    return {
+      id,
+      label: LABEL_KENDARAAN_LOKAL[id],
+      jumlah: orders.length,
+      pendapatan: totalPendapatan(orders),
+    };
+  });
 }
 
 export const LABEL_STATUS_ORDER: Record<StatusOrder, string> = {

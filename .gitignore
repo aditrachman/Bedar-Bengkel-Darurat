@@ -15,7 +15,13 @@
 
 # next.js
 /.next/
+/.next-*/
 /out/
+
+# local shared database
+/data/bengkel-db.json
+/data/bengkel-db.json.lock
+/data/*.tmp
 
 # production
 /build
