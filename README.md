@@ -65,7 +65,7 @@ npm run build   # build produksi
 ## Alur Utama
 
 1. Layar awal: lokasi contoh, pilih satu dari empat gejala (ban bocor, aki soak, overheat, kelistrikan), tambah satu foto bila ada. Tombol `Lihat Estimasi` baru aktif setelah gejala dipilih.
-2. Estimasi: perkiraan waktu tiba, jarak unit terdekat, rincian tarif dasar dan jasa, serta peringatan skenario terburuk.
+2. Estimasi: perkiraan waktu tiba, jarak unit terdekat, serta rincian tarif dasar dan jasa dengan perkiraan biaya awal.
 3. Pesan: unit dan mekanik yang ditugaskan, tahapan perjalanan, tombol batalkan pesanan.
 
 ## Sisi Bengkel

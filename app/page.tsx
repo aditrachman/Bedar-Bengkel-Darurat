@@ -174,7 +174,7 @@ export default function Home() {
       etaMenit: UNIT_TERDEKAT.etaMenit,
       status: "baru",
       mekanikId: null,
-      total: estimasi.perkiraan,
+      total: estimasi.skenarioTerburuk,
       waktu,
     };
     simpanOrder([order, ...ambilOrder()]);
@@ -316,18 +316,8 @@ export default function Home() {
             <Baris label={estimasi.jasa} nilai={rupiah(estimasi.jasaBiaya)} />
             <div className="mt-3 flex items-center justify-between border-t border-navy/10 pt-3">
               <span className="text-sm font-semibold">Perkiraan awal</span>
-              <span className="text-lg font-bold">{rupiah(estimasi.perkiraan)}</span>
+              <span className="text-lg font-bold">{rupiah(estimasi.skenarioTerburuk)}</span>
             </div>
-          </div>
-
-          <div className="rounded-2xl bg-orange/10 p-4 ring-1 ring-orange/30">
-            <p className="text-sm font-semibold">
-              Skenario terburuk: hingga {rupiah(estimasi.skenarioTerburuk)}
-            </p>
-            <p className="mt-1 text-xs text-navy/70">
-              Jika ternyata ada kerusakan lebih serius, sudah termasuk biaya layanan dan suku
-              cadang. Kamu tetap harus menyetujui rinciannya dulu.
-            </p>
           </div>
         </section>
       )}
