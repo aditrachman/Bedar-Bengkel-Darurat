@@ -1,91 +1,146 @@
 import {
+  closeSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
-  openSync,
-  closeSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
-  LAYANAN_AWAL,
-  MEKANIK_AWAL,
-  ORDER_AWAL,
-  salinLayanan,
+  buatSeedState,
+  normalisasiDatabaseState,
+  terapkanBuatOrder,
+  terapkanSimpanLayanan,
+  terapkanUbahMekanik,
+  terapkanUbahOrder,
+  type DatabaseState,
   type Layanan,
   type Mekanik,
   type Order,
-  type StatusMekanik,
-  type StatusOrder,
+  type PatchMekanikInput,
+  type PatchOrderInput,
 } from "./bengkel";
-import { normalisasiKendaraan, type KendaraanId } from "./gejala";
 
-export type DatabaseState = {
-  version: number;
-  updatedAt: string;
-  orders: Order[];
-  mekanik: Mekanik[];
-  layanan: Layanan[];
+export type { DatabaseState, PatchMekanikInput, PatchOrderInput };
+
+export type StorageMode = "file" | "tmp" | "memory";
+
+type StorageTarget = {
+  mode: StorageMode;
+  dbPath: string | null;
+  persistent: boolean;
+  envKey: string;
 };
 
-const DB_PATH = process.env.BENGKEL_DB_PATH
-  ? path.resolve(process.env.BENGKEL_DB_PATH)
-  : path.join(process.cwd(), "data", "bengkel-db.json");
-
-const LOCK_PATH = `${DB_PATH}.lock`;
 const LOCK_STALE_MS = 5000;
 const LOCK_TIMEOUT_MS = 5000;
+const FS_FALLBACK_CODES = new Set(["EROFS", "EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
 
-function pastikanFolder() {
-  mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const globalStore = globalThis as typeof globalThis & {
+  __bengkelMemoryDb?: DatabaseState;
+  __bengkelStorageTarget?: StorageTarget;
+};
+
+function apakahLingkunganServerless(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.NETLIFY ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME,
+  );
 }
 
-function normalisasiMekanik(daftar: Mekanik[]): Mekanik[] {
-  return daftar.map((item) => {
-    const sah = Array.isArray(item.layananKendaraan)
-      ? Array.from(
-          new Set(
-            item.layananKendaraan.filter(
-              (k): k is KendaraanId => k === "mobil" || k === "motor",
-            ),
-          ),
-        )
-      : [];
-    return {
-      ...item,
-      layananKendaraan: sah.length > 0 ? sah : ["mobil", "motor"],
+function cobaSiapkanFolder(filePath: string): boolean {
+  const dir = path.dirname(filePath);
+  const probe = path.join(
+    dir,
+    `.probe.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`,
+  );
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(probe, "", "utf8");
+    unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveStorageTarget(): StorageTarget {
+  const envPath = process.env.BENGKEL_DB_PATH?.trim() ?? "";
+  const envKey = `${envPath}|${apakahLingkunganServerless() ? "1" : "0"}`;
+  const cached = globalStore.__bengkelStorageTarget;
+  if (cached && cached.envKey === envKey) {
+    return cached;
+  }
+
+  let resolved: StorageTarget;
+
+  if (envPath) {
+    const customPath = path.resolve(envPath);
+    if (cobaSiapkanFolder(customPath)) {
+      resolved = {
+        mode: "file",
+        dbPath: customPath,
+        persistent: true,
+        envKey,
+      };
+      globalStore.__bengkelStorageTarget = resolved;
+      return resolved;
+    }
+  }
+
+  if (!apakahLingkunganServerless()) {
+    const localPath = path.join(process.cwd(), "data", "bengkel-db.json");
+    if (cobaSiapkanFolder(localPath)) {
+      resolved = {
+        mode: "file",
+        dbPath: localPath,
+        persistent: true,
+        envKey,
+      };
+      globalStore.__bengkelStorageTarget = resolved;
+      return resolved;
+    }
+  }
+
+  const tmpPath = path.join(os.tmpdir(), "bengkel-darurat-berjalan", "bengkel-db.json");
+  if (cobaSiapkanFolder(tmpPath)) {
+    resolved = {
+      mode: "tmp",
+      dbPath: tmpPath,
+      persistent: false,
+      envKey,
     };
-  });
-}
+    globalStore.__bengkelStorageTarget = resolved;
+    return resolved;
+  }
 
-function normalisasiOrder(daftar: Order[]): Order[] {
-  return daftar.map((item) => ({
-    ...item,
-    kendaraan: normalisasiKendaraan(item.kendaraan),
-  }));
-}
-
-function buatSeed(): DatabaseState {
-  return {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    orders: normalisasiOrder(ORDER_AWAL.map((item) => ({ ...item }))),
-    mekanik: normalisasiMekanik(MEKANIK_AWAL.map((item) => ({ ...item }))),
-    layanan: salinLayanan(LAYANAN_AWAL),
+  resolved = {
+    mode: "memory",
+    dbPath: null,
+    persistent: false,
+    envKey,
   };
+  globalStore.__bengkelStorageTarget = resolved;
+  return resolved;
 }
 
-function normalisasiState(mentah: Partial<DatabaseState>): DatabaseState {
-  const seed = buatSeed();
-  return {
-    version: typeof mentah.version === "number" && mentah.version > 0 ? mentah.version : 1,
-    updatedAt: typeof mentah.updatedAt === "string" ? mentah.updatedAt : seed.updatedAt,
-    orders: Array.isArray(mentah.orders) ? normalisasiOrder(mentah.orders) : seed.orders,
-    mekanik: Array.isArray(mentah.mekanik) ? normalisasiMekanik(mentah.mekanik) : seed.mekanik,
-    layanan: Array.isArray(mentah.layanan) ? salinLayanan(mentah.layanan) : seed.layanan,
+function turunkanKeMemory(target: StorageTarget, seedJikaKosong?: DatabaseState): StorageTarget {
+  if (!globalStore.__bengkelMemoryDb) {
+    globalStore.__bengkelMemoryDb = seedJikaKosong ?? buatSeedState();
+  }
+  const fallback: StorageTarget = {
+    mode: "memory",
+    dbPath: null,
+    persistent: false,
+    envKey: target.envKey,
   };
+  globalStore.__bengkelStorageTarget = fallback;
+  return fallback;
 }
 
 function tidurSinkron(ms: number) {
@@ -94,9 +149,9 @@ function tidurSinkron(ms: number) {
   Atomics.wait(view, 0, 0, ms);
 }
 
-function tulisAtomik(state: DatabaseState) {
-  pastikanFolder();
-  const tmpPath = `${DB_PATH}.${process.pid}.${Date.now()}.${Math.random()
+function tulisAtomik(dbPath: string, state: DatabaseState) {
+  mkdirSync(path.dirname(dbPath), { recursive: true });
+  const tmpPath = `${dbPath}.${process.pid}.${Date.now()}.${Math.random()
     .toString(36)
     .slice(2, 8)}.tmp`;
   writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf8");
@@ -104,7 +159,7 @@ function tulisAtomik(state: DatabaseState) {
   let percobaan = 0;
   while (true) {
     try {
-      renameSync(tmpPath, DB_PATH);
+      renameSync(tmpPath, dbPath);
       return;
     } catch (err) {
       percobaan += 1;
@@ -122,21 +177,22 @@ function tulisAtomik(state: DatabaseState) {
   }
 }
 
-function denganLock<T>(aksi: () => T): T {
-  pastikanFolder();
+function denganLock<T>(dbPath: string, aksi: () => T): T {
+  const lockPath = `${dbPath}.lock`;
+  mkdirSync(path.dirname(dbPath), { recursive: true });
   const batas = Date.now() + LOCK_TIMEOUT_MS;
   let fd: number | null = null;
 
   while (fd === null) {
     try {
-      fd = openSync(LOCK_PATH, "wx");
+      fd = openSync(lockPath, "wx");
     } catch (err) {
       const kode = (err as NodeJS.ErrnoException).code;
       if (kode !== "EEXIST") throw err;
       try {
-        const info = statSync(LOCK_PATH);
+        const info = statSync(lockPath);
         if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
-          unlinkSync(LOCK_PATH);
+          unlinkSync(lockPath);
           continue;
         }
       } catch {
@@ -158,181 +214,126 @@ function denganLock<T>(aksi: () => T): T {
       // abaikan
     }
     try {
-      unlinkSync(LOCK_PATH);
+      unlinkSync(lockPath);
     } catch {
       // abaikan
     }
   }
 }
 
-function bacaMentah(): DatabaseState {
-  pastikanFolder();
+function bacaMentahDariFile(dbPath: string): DatabaseState {
   try {
-    const teks = readFileSync(DB_PATH, "utf8");
-    return normalisasiState(JSON.parse(teks) as Partial<DatabaseState>);
+    const teks = readFileSync(dbPath, "utf8");
+    const parsed = JSON.parse(teks) as Partial<DatabaseState>;
+    const state = normalisasiDatabaseState(parsed);
+    globalStore.__bengkelMemoryDb = state;
+    return state;
   } catch (err) {
     const kode = (err as NodeJS.ErrnoException).code;
-    if (kode === "ENOENT") {
-      const seed = buatSeed();
-      tulisAtomik(seed);
+    if (kode === "ENOENT" || err instanceof SyntaxError) {
+      const seed = globalStore.__bengkelMemoryDb ?? buatSeedState();
+      tulisAtomik(dbPath, seed);
+      globalStore.__bengkelMemoryDb = seed;
       return seed;
     }
-    // Jika file sempat korup karena pembacaan bersamaan, coba seed ulang hanya bila benar-benar tidak valid.
     throw err;
   }
 }
 
+function bacaDariMemory(): DatabaseState {
+  if (!globalStore.__bengkelMemoryDb) {
+    globalStore.__bengkelMemoryDb = buatSeedState();
+  }
+  return globalStore.__bengkelMemoryDb;
+}
+
+export function apakahDbPersisten(): boolean {
+  return resolveStorageTarget().persistent;
+}
+
+export function modePenyimpananDb(): StorageMode {
+  return resolveStorageTarget().mode;
+}
+
 export function bacaDatabase(): DatabaseState {
-  return denganLock(() => bacaMentah());
+  const target = resolveStorageTarget();
+  if (target.mode === "memory" || !target.dbPath) {
+    return bacaDariMemory();
+  }
+
+  try {
+    return denganLock(target.dbPath, () => bacaMentahDariFile(target.dbPath!));
+  } catch (err) {
+    const kode = (err as NodeJS.ErrnoException).code ?? "";
+    if (FS_FALLBACK_CODES.has(kode)) {
+      turunkanKeMemory(target);
+      return bacaDariMemory();
+    }
+    throw err;
+  }
 }
 
 function ubahDatabase<T>(ubah: (state: DatabaseState) => { state: DatabaseState; hasil: T }): T {
-  return denganLock(() => {
-    const sekarang = bacaMentah();
+  const target = resolveStorageTarget();
+  if (target.mode === "memory" || !target.dbPath) {
+    const sekarang = bacaDariMemory();
     const { state, hasil } = ubah(sekarang);
-    const berikut: DatabaseState = {
-      ...state,
-      version: sekarang.version + 1,
-      updatedAt: new Date().toISOString(),
-    };
-    tulisAtomik(berikut);
+    globalStore.__bengkelMemoryDb = state;
     return hasil;
-  });
+  }
+
+  try {
+    return denganLock(target.dbPath, () => {
+      const sekarang = bacaMentahDariFile(target.dbPath!);
+      const { state, hasil } = ubah(sekarang);
+      tulisAtomik(target.dbPath!, state);
+      globalStore.__bengkelMemoryDb = state;
+      return hasil;
+    });
+  } catch (err) {
+    const kode = (err as NodeJS.ErrnoException).code ?? "";
+    if (FS_FALLBACK_CODES.has(kode)) {
+      turunkanKeMemory(target);
+      const sekarang = bacaDariMemory();
+      const { state, hasil } = ubah(sekarang);
+      globalStore.__bengkelMemoryDb = state;
+      return hasil;
+    }
+    throw err;
+  }
 }
 
 export function buatOrderDb(orderBaru: Order): { order: Order; version: number } {
   return ubahDatabase((state) => {
-    const order: Order = {
-      ...orderBaru,
-      kendaraan: normalisasiKendaraan(orderBaru.kendaraan),
-    };
-    const nextState: DatabaseState = {
-      ...state,
-      orders: [order, ...state.orders.filter((item) => item.id !== order.id)],
-    };
-    return {
-      state: nextState,
-      hasil: { order, version: state.version + 1 },
-    };
+    const res = terapkanBuatOrder(state, orderBaru);
+    return { state: res.state, hasil: { order: res.order, version: res.version } };
   });
 }
-
-export type PatchOrderInput = {
-  status?: StatusOrder;
-  mekanikId?: string | null;
-  diagnosa?: string;
-  fotoBuktiUrl?: string;
-  total?: number;
-};
 
 export function ubahOrderDb(
   idOrder: string,
   patch: PatchOrderInput,
 ): { order: Order; mekanik: Mekanik[]; version: number } | null {
   return ubahDatabase((state) => {
-    const target = state.orders.find((item) => item.id === idOrder);
-    if (!target) {
-      return { state, hasil: null };
-    }
-
-    const mekanikLamaId = target.mekanikId;
-    const mekanikBaruId =
-      patch.mekanikId !== undefined ? patch.mekanikId : target.mekanikId;
-    const statusBaru = patch.status ?? target.status;
-
-    const orderBaru: Order = {
-      ...target,
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.mekanikId !== undefined ? { mekanikId: patch.mekanikId } : {}),
-      ...(patch.diagnosa !== undefined ? { diagnosa: patch.diagnosa } : {}),
-      ...(patch.fotoBuktiUrl !== undefined ? { fotoBuktiUrl: patch.fotoBuktiUrl } : {}),
-      ...(patch.total !== undefined
-        ? { total: Math.max(0, Math.round(patch.total) || 0) }
-        : {}),
-    };
-
-    let mekanikDaftar = state.mekanik;
-    const selesaiAtauBatal = statusBaru === "selesai" || statusBaru === "dibatalkan";
-
-    if (selesaiAtauBatal && mekanikBaruId) {
-      mekanikDaftar = mekanikDaftar.map((m) =>
-        m.id === mekanikBaruId ? { ...m, status: "siaga" as StatusMekanik } : m,
-      );
-    } else if (patch.mekanikId !== undefined) {
-      mekanikDaftar = mekanikDaftar.map((m) => {
-        if (mekanikBaruId && m.id === mekanikBaruId) {
-          return { ...m, status: "sibuk" as StatusMekanik };
-        }
-        if (mekanikLamaId && m.id === mekanikLamaId && m.id !== mekanikBaruId) {
-          return { ...m, status: "siaga" as StatusMekanik };
-        }
-        return m;
-      });
-    }
-
-    const ordersBaru = state.orders.map((item) => (item.id === idOrder ? orderBaru : item));
-
+    const res = terapkanUbahOrder(state, idOrder, patch);
+    if (!res) return { state, hasil: null };
     return {
-      state: {
-        ...state,
-        orders: ordersBaru,
-        mekanik: mekanikDaftar,
-      },
-      hasil: {
-        order: orderBaru,
-        mekanik: mekanikDaftar,
-        version: state.version + 1,
-      },
+      state: res.state,
+      hasil: { order: res.order, mekanik: res.mekanik, version: res.version },
     };
   });
 }
-
-export type PatchMekanikInput = {
-  status?: StatusMekanik;
-  layananKendaraan?: KendaraanId[];
-};
 
 export function ubahMekanikDb(
   idMekanik: string,
   patch: PatchMekanikInput,
 ): { mekanik: Mekanik; version: number } | null {
   return ubahDatabase((state) => {
-    const target = state.mekanik.find((item) => item.id === idMekanik);
-    if (!target) {
-      return { state, hasil: null };
-    }
-
-    let layananBaru = target.layananKendaraan;
-    if (patch.layananKendaraan !== undefined) {
-      const unik = Array.from(
-        new Set(
-          patch.layananKendaraan.filter(
-            (k): k is KendaraanId => k === "mobil" || k === "motor",
-          ),
-        ),
-      );
-      if (unik.length > 0) {
-        layananBaru = unik;
-      }
-    }
-
-    const mekanikBaru: Mekanik = {
-      ...target,
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      layananKendaraan: layananBaru,
-    };
-
+    const res = terapkanUbahMekanik(state, idMekanik, patch);
+    if (!res) return { state, hasil: null };
     return {
-      state: {
-        ...state,
-        mekanik: state.mekanik.map((item) =>
-          item.id === idMekanik ? mekanikBaru : item,
-        ),
-      },
-      hasil: {
-        mekanik: mekanikBaru,
-        version: state.version + 1,
-      },
+      state: res.state,
+      hasil: { mekanik: res.mekanik, version: res.version },
     };
   });
 }
@@ -341,35 +342,42 @@ export function simpanLayananDb(
   daftar: Layanan[],
 ): { layanan: Layanan[]; version: number } {
   return ubahDatabase((state) => {
-    const bersih = salinLayanan(daftar).map((item) => ({
-      ...item,
-      tarifDasar: Math.max(0, Math.round(item.tarifDasar) || 0),
-      jasaBiaya: Math.max(0, Math.round(item.jasaBiaya) || 0),
-      skenarioTerburuk: Math.max(0, Math.round(item.skenarioTerburuk) || 0),
-      motor: {
-        tarifDasar: Math.max(0, Math.round(item.motor.tarifDasar) || 0),
-        jasaBiaya: Math.max(0, Math.round(item.motor.jasaBiaya) || 0),
-        skenarioTerburuk: Math.max(0, Math.round(item.motor.skenarioTerburuk) || 0),
-      },
-    }));
+    const res = terapkanSimpanLayanan(state, daftar);
+    return { state: res.state, hasil: { layanan: res.layanan, version: res.version } };
+  });
+}
 
-    return {
-      state: {
-        ...state,
-        layanan: bersih,
-      },
-      hasil: {
-        layanan: bersih,
-        version: state.version + 1,
-      },
-    };
+export function pulihkanDatabaseDb(mentah: Partial<DatabaseState>): DatabaseState {
+  return ubahDatabase((sekarang) => {
+    const kandidat = normalisasiDatabaseState(mentah);
+    // Hanya pulihkan state dari klien pada server ephemeral yang masih baru (version === 1).
+    if (sekarang.version > 1 || kandidat.version <= 1) {
+      return { state: sekarang, hasil: sekarang };
+    }
+    return { state: kandidat, hasil: kandidat };
   });
 }
 
 export function resetDatabaseDb(): DatabaseState {
-  return denganLock(() => {
-    const seed = buatSeed();
-    tulisAtomik(seed);
+  const target = resolveStorageTarget();
+  const seed = buatSeedState();
+  globalStore.__bengkelMemoryDb = seed;
+
+  if (target.mode === "memory" || !target.dbPath) {
     return seed;
-  });
+  }
+
+  try {
+    return denganLock(target.dbPath, () => {
+      tulisAtomik(target.dbPath!, seed);
+      return seed;
+    });
+  } catch (err) {
+    const kode = (err as NodeJS.ErrnoException).code ?? "";
+    if (FS_FALLBACK_CODES.has(kode)) {
+      turunkanKeMemory(target, seed);
+      return seed;
+    }
+    throw err;
+  }
 }

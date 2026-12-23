@@ -453,3 +453,182 @@ export function rupiahSingkat(nilai: number) {
   if (nilai >= 1_000) return `Rp ${(nilai / 1_000).toFixed(0)} rb`;
   return `Rp ${nilai}`;
 }
+
+export type DatabaseState = {
+  version: number;
+  updatedAt: string;
+  orders: Order[];
+  mekanik: Mekanik[];
+  layanan: Layanan[];
+};
+
+export type PatchOrderInput = {
+  status?: StatusOrder;
+  mekanikId?: string | null;
+  diagnosa?: string;
+  fotoBuktiUrl?: string;
+  total?: number;
+};
+
+export type PatchMekanikInput = {
+  status?: StatusMekanik;
+  layananKendaraan?: KendaraanId[];
+};
+
+export function buatSeedState(): DatabaseState {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    orders: salinOrder(ORDER_AWAL),
+    mekanik: salinMekanik(MEKANIK_AWAL),
+    layanan: salinLayanan(LAYANAN_AWAL),
+  };
+}
+
+export function normalisasiDatabaseState(mentah: Partial<DatabaseState>): DatabaseState {
+  const seed = buatSeedState();
+  return {
+    version: typeof mentah.version === "number" && mentah.version > 0 ? mentah.version : 1,
+    updatedAt: typeof mentah.updatedAt === "string" ? mentah.updatedAt : seed.updatedAt,
+    orders: Array.isArray(mentah.orders) ? salinOrder(mentah.orders) : seed.orders,
+    mekanik: Array.isArray(mentah.mekanik) ? salinMekanik(mentah.mekanik) : seed.mekanik,
+    layanan: Array.isArray(mentah.layanan) ? salinLayanan(mentah.layanan) : seed.layanan,
+  };
+}
+
+function majukanVersi(state: DatabaseState, perubahan: Partial<DatabaseState>): DatabaseState {
+  return {
+    ...state,
+    ...perubahan,
+    version: state.version + 1,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function terapkanBuatOrder(
+  state: DatabaseState,
+  orderBaru: Order,
+): { state: DatabaseState; order: Order; version: number } {
+  const order: Order = {
+    ...orderBaru,
+    kendaraan: normalisasiKendaraanLokal(orderBaru.kendaraan),
+  };
+  const nextState = majukanVersi(state, {
+    orders: [order, ...state.orders.filter((item) => item.id !== order.id)],
+  });
+  return { state: nextState, order, version: nextState.version };
+}
+
+export function terapkanUbahOrder(
+  state: DatabaseState,
+  idOrder: string,
+  patch: PatchOrderInput,
+): { state: DatabaseState; order: Order; mekanik: Mekanik[]; version: number } | null {
+  const target = state.orders.find((item) => item.id === idOrder);
+  if (!target) return null;
+
+  const mekanikLamaId = target.mekanikId;
+  const mekanikBaruId = patch.mekanikId !== undefined ? patch.mekanikId : target.mekanikId;
+  const statusBaru = patch.status ?? target.status;
+
+  const orderBaru: Order = {
+    ...target,
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    ...(patch.mekanikId !== undefined ? { mekanikId: patch.mekanikId } : {}),
+    ...(patch.diagnosa !== undefined ? { diagnosa: patch.diagnosa } : {}),
+    ...(patch.fotoBuktiUrl !== undefined ? { fotoBuktiUrl: patch.fotoBuktiUrl } : {}),
+    ...(patch.total !== undefined
+      ? { total: Math.max(0, Math.round(patch.total) || 0) }
+      : {}),
+  };
+
+  let mekanikDaftar = state.mekanik;
+  const selesaiAtauBatal = statusBaru === "selesai" || statusBaru === "dibatalkan";
+
+  if (selesaiAtauBatal && mekanikBaruId) {
+    mekanikDaftar = mekanikDaftar.map((m) =>
+      m.id === mekanikBaruId ? { ...m, status: "siaga" as StatusMekanik } : m,
+    );
+  } else if (patch.mekanikId !== undefined) {
+    mekanikDaftar = mekanikDaftar.map((m) => {
+      if (mekanikBaruId && m.id === mekanikBaruId) {
+        return { ...m, status: "sibuk" as StatusMekanik };
+      }
+      if (mekanikLamaId && m.id === mekanikLamaId && m.id !== mekanikBaruId) {
+        return { ...m, status: "siaga" as StatusMekanik };
+      }
+      return m;
+    });
+  }
+
+  const nextState = majukanVersi(state, {
+    orders: state.orders.map((item) => (item.id === idOrder ? orderBaru : item)),
+    mekanik: mekanikDaftar,
+  });
+
+  return {
+    state: nextState,
+    order: orderBaru,
+    mekanik: mekanikDaftar,
+    version: nextState.version,
+  };
+}
+
+export function terapkanUbahMekanik(
+  state: DatabaseState,
+  idMekanik: string,
+  patch: PatchMekanikInput,
+): { state: DatabaseState; mekanik: Mekanik; version: number } | null {
+  const target = state.mekanik.find((item) => item.id === idMekanik);
+  if (!target) return null;
+
+  let layananBaru = target.layananKendaraan;
+  if (patch.layananKendaraan !== undefined) {
+    const unik = Array.from(
+      new Set(
+        patch.layananKendaraan.filter(
+          (k): k is KendaraanId => k === "mobil" || k === "motor",
+        ),
+      ),
+    );
+    if (unik.length > 0) {
+      layananBaru = unik;
+    }
+  }
+
+  const mekanikBaru: Mekanik = {
+    ...target,
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    layananKendaraan: layananBaru,
+  };
+
+  const nextState = majukanVersi(state, {
+    mekanik: state.mekanik.map((item) => (item.id === idMekanik ? mekanikBaru : item)),
+  });
+
+  return {
+    state: nextState,
+    mekanik: mekanikBaru,
+    version: nextState.version,
+  };
+}
+
+export function terapkanSimpanLayanan(
+  state: DatabaseState,
+  daftar: Layanan[],
+): { state: DatabaseState; layanan: Layanan[]; version: number } {
+  const bersih = salinLayanan(daftar).map((item) => ({
+    ...item,
+    tarifDasar: Math.max(0, Math.round(item.tarifDasar) || 0),
+    jasaBiaya: Math.max(0, Math.round(item.jasaBiaya) || 0),
+    skenarioTerburuk: Math.max(0, Math.round(item.skenarioTerburuk) || 0),
+    motor: {
+      tarifDasar: Math.max(0, Math.round(item.motor.tarifDasar) || 0),
+      jasaBiaya: Math.max(0, Math.round(item.motor.jasaBiaya) || 0),
+      skenarioTerburuk: Math.max(0, Math.round(item.motor.skenarioTerburuk) || 0),
+    },
+  }));
+
+  const nextState = majukanVersi(state, { layanan: bersih });
+  return { state: nextState, layanan: bersih, version: nextState.version };
+}
