@@ -43,25 +43,23 @@ Data armada, mekanik, dan tarif masih data contoh di `lib/gejala.ts`. Belum ada 
 
 ```bash
 npm install
-npm run dev:all
+npm run dev
 ```
 
-Perintah `npm run dev:all` menjalankan ketiga aplikasi partnership secara terpisah dengan database lokal bersama (`data/bengkel-db.json`):
+Aplikasi berjalan di satu alamat lokal dengan rute terpisah untuk tiap partner (tanpa tab perpindahan peran di UI):
 
-- **Pelanggan**: http://localhost:3000 (`npm run dev:pelanggan`)
-- **Mekanik**: http://localhost:3001 (`npm run dev:mekanik`)
-- **Bengkel**: http://localhost:3002 (`npm run dev:bengkel`)
+- **Pelanggan**: http://localhost:3000/pelanggan (`/` otomatis diarahkan ke `/pelanggan`)
+- **Mekanik**: http://localhost:3000/mekanik
+- **Bengkel**: http://localhost:3000/bengkel
 
-Tampilan dibuat untuk layar ponsel, jadi gunakan mode perangkat di browser. Perubahan order, penugasan mekanik, kategori layanan, dan tarif disinkronkan otomatis antar ketiganya melalui API lokal (`/api/db`, `/api/orders`, `/api/mekanik`, `/api/layanan`).
+Tampilan dibuat untuk layar ponsel, jadi gunakan mode perangkat di browser. Semua perubahan order, penugasan mekanik, kategori layanan, dan tarif disinkronkan secara otomatis melalui database lokal bersama (`data/bengkel-db.json`) lewat API (`/api/db`, `/api/orders`, `/api/mekanik`, `/api/layanan`).
 
-Untuk mode produksi terpisah:
+Untuk mode produksi:
 
 ```bash
-npm run build:all
-npm run start:all
+npm run build
+npm run start
 ```
-
-Mode gabungan (satu server dengan tab navigasi peran di `/`, `/mekanik`, `/bengkel`) tetap tersedia lewat `npm run dev`.
 
 Perintah lain:
 

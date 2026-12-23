@@ -1,13 +1,10 @@
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import { MekanikApp } from "@/components/MekanikApp";
-import { ambilAppRole } from "@/lib/role";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Bengkel Darurat — Mekanik",
+};
 
 export default function MekanikPage() {
-  const role = ambilAppRole();
-  if (role !== null) {
-    redirect("/");
-  }
-  return <MekanikApp showPeranNav />;
+  return <MekanikApp />;
 }

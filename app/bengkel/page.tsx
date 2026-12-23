@@ -1,13 +1,10 @@
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import { BengkelApp } from "@/components/BengkelApp";
-import { ambilAppRole } from "@/lib/role";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Bengkel Darurat — Dashboard Bengkel",
+};
 
 export default function BengkelPage() {
-  const role = ambilAppRole();
-  if (role !== null) {
-    redirect("/");
-  }
-  return <BengkelApp showPeranNav />;
+  return <BengkelApp />;
 }
